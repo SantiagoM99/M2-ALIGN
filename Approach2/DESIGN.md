@@ -6447,3 +6447,49 @@ supervision buys CVQA without costing xGQA currently rests on one language.
 and no cultural hook in `data/build_stage3.py`, which only takes
 `download|translate --langs`. Neither blocks P1's accuracy table; the first
 blocks the grounding claims and is the one to build next.
+
+### Correction: "pooling damages low-resource targets" is a hypothesis — 2026-12-03
+
+The 11-03 entry states that "pooling over eleven languages damages the
+low-resource targets by more than supervision in them helps". The comparison
+behind it is sound; the label on it is not, and it has been repeated since.
+
+**What the data supports.** Stage 3 is about 360,000 rows over twelve (the
+eleven plus English), so roughly **30,000 rows per language, uniform** — Irish
+carries exactly the supervision Bengali does. A Bengali-only mapping trained on
+its 30,000 rows and never shown Irish beats, on Irish, a pooled mapping trained
+on 360,000 rows that include Irish's own 30,000, by **+7.67**. The effect is
+therefore not a data-volume effect; the shared mapping fails to exploit
+supervision that is present in equal measure. Same direction on jv (+6.40) and
+mn (+2.24).
+
+**Why the label does not follow.**
+
+1. **Confounded by construction.** The four targets where the Bengali mapping
+   wins are precisely the four held out of per-language training. No
+   per-language arm exists for de, ru, zh, pt, id or ko, so nothing here tests
+   whether a German-only mapping would also beat pooled on Russian. In this
+   data "low-resource" and "held out of per-language training" name the same
+   four languages.
+2. **Sinhala contradicts it.** Pooled wins si by 2.67, and Sinhala is as
+   low-resource as Irish. Three of four, with the exception unexplained.
+3. **The stage-1 epoch confound** (one against three) still sits under all
+   four cells.
+
+**What may be claimed**: for three of the four languages held out of
+per-language training, a Bengali-only mapping outperforms a pooled mapping
+trained on those same languages at equal row counts. Interference of the shared
+mapping's capacity, not thin supervision. Whether low-resource status is the
+variable is **untested**.
+
+**The test, and it is cheap.** One per-language chain for a high-resource
+language (de or ru), scored zero-shot on the other high-resource languages. If a
+German-only mapping also beats pooled on ru/zh/pt, the interference is general
+and the finding gets stronger and stranger: pooling loses to any monolingual
+mapping. If it does not, the low-resource reading survives as a measured result
+rather than an assumed one. Three stages, about 25 h, and both outcomes are
+publishable — which is why it is worth running.
+
+Until it runs, no text may say pooling damages low-resource languages. It may
+say pooling loses to monolingual transfer on three of four held-out targets
+despite equal supervision.
