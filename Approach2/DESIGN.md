@@ -6371,3 +6371,79 @@ reconstructing this environment installs from Alliance wheels with
 
 Stage 1's checkpoint survived at `outputs/a1_bn_e3_stage1`; only stages 2 and 3
 and the eval need resubmitting.
+
+### Protocol P1: the pooled recipe, frozen — 2026-12-03
+
+The main table's protocol, fixed so that every later experiment is defined by it
+rather than negotiated against it. **Pooled, not per-language**, decided on the
+evidence in the entry below this one's date: xGQA shows no regime effect at all
+(a1 pooled over v4 by 7.07 to 8.75 in all seven languages, mean 7.95, flat
+enough to be the backbone's vision tower and not the training regime), and on
+CVQA the cultural intervention on pooled buys more than per-language did on
+three of the four zero-shot targets (ga +18.20 against +7.67, si +11.70 against
+−2.67, mn +3.21 against +2.24; jv is the one loss, +4.94 against +6.40).
+Per-language becomes a reported ablation, not the protocol.
+
+**Architecture.** Frozen NLLB-200-600M encoder, one trainable mapping
+(MLP + `end_boundary`), frozen Qwen3-VL-8B-Instruct with its vision tower frozen
+too (verified in `Stage3/model.py:528–543`).
+
+**Stages, all three at 3 epochs, lr 2e-5, batch 4, grad-accum 8,
+max_seq_len 256, max_gen_len 16.**
+
+| stage | data | languages |
+|---|---|---|
+| 1 | text alignment, `<Language>_to_English.jsonl` | the eleven: bn ru de zh pt id ko jv mn si ga |
+| 2 | captions, warm-start from stage 1 | the same eleven |
+| 3 | VQA, warm-start from stage 2 | the eleven **plus English** |
+
+**Intervention (CG50).** In stage 3, for each of the six donors
+**bn zh id pt ru ko**, half that language's translated-GQA rows are replaced by
+CulturalGround rows from that language's own CVQA country, 15,000 cultural rows
+per donor, **total row count held fixed**. The four zero-shot targets
+jv mn si ga are never touched, and the builders refuse them, because training on
+a target ends its zero-shot claim.
+
+**Evaluation.** CVQA on ten languages and xGQA on seven, per-item records
+(`id`, `choices`, `answer_index`, `correct`). CVQA at the matched visual budget
+**602112 px (588 merged tokens)**, never at her 65536 default; the resolution
+correction is what the October CVQA gap turned out to be.
+
+**Statistics.** Paired on identical items, exact McNemar for a single pair,
+image-cluster bootstrap stratified by target for every interval. Three stage-3
+seeds (42, 13, 7) off one shared stage-2 checkpoint; every SD so derived bounds
+stage-3 variance and says so.
+
+**Lineage.** Everything measured to date is `parallel` at `51e68b4`. Her active
+branch is `restructure`, which is a rewrite of the same architecture, and
+`DESIGN`'s own rule forbids pairing numbers across a trainer boundary on the
+assumption that two implementations agree.
+
+**The bridge decides the re-run list, and it is one job.** Train the pooled
+control on `restructure` and score it on CVQA ×10 and xGQA ×7. If it lands
+within the seed spread of the `parallel` control, the branches are declared
+equivalent for this architecture and the existing arms stand; if it does not,
+every arm is retrained on `restructure`. One chain against roughly 120 GPU-hours
+of blind retraining is the cheapest decisive test available, and it is the same
+shape as every other call in this record.
+
+**Cells the protocol exposes as missing**, independent of the bridge:
+
+| cell | state |
+|---|---|
+| xGQA ×7 for the cultural arm | **only bn exists** — the headline intervention has no xGQA evidence beyond Bengali |
+| xGQA ×7 for the replay arm | absent entirely |
+| CVQA closed-ended (`cvqa_mcq`) ×10 | implemented in `restructure`, never run |
+| per-language epoch-matched arm | stage 1 done (job 27170005), stages 2–3 pending the venv rebuild |
+
+The first is the one that can embarrass the paper: a claim that cultural
+supervision buys CVQA without costing xGQA currently rests on one language.
+
+**What `restructure` still lacks.** Per-item records are fine
+(`src/evaluate.py:341` merges the source row into each record, so pairing works),
+`--seed` is plumbed, `VISUAL_PIXELS` is overridable since our PR #1 merged, and
+`cvqa_mcq` is implemented. Two gaps: no blind mode of any kind (no `blind`,
+`gray` or `shuffle` in `evaluate.py`), which blocks every grounding statistic,
+and no cultural hook in `data/build_stage3.py`, which only takes
+`download|translate --langs`. Neither blocks P1's accuracy table; the first
+blocks the grounding claims and is the one to build next.
