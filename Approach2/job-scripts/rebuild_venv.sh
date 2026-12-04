@@ -110,7 +110,7 @@ if ! pip install --no-index -r "$REQ"; then
 fi
 
 python - <<'PY'
-import importlib, sys
+import importlib.util, sys
 missing = [m for m in ("torch", "transformers", "PIL", "huggingface_hub")
            if not importlib.util.find_spec(m)]
 if missing:
