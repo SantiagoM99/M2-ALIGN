@@ -184,11 +184,41 @@ def load_units(inventory_path: Path, requested: list[str]) -> tuple[dict, dict[s
         by_name[key] = unit
     selected: dict[str, dict] = {}
     for raw_name in requested:
-        key = normalise_unit(raw_name)
+        # "Chinese/Singapore" narrows a unit to one of its country subsets.
+        # Chinese is the only language CVQA splits across two countries, and the
+        # cultural rows are built from China alone, so Singapore is a culture the
+        # arm never trained on in a language it did -- the one contrast that
+        # separates "the culture matched" from "the language was supervised".
+        # The scoped unit keeps the parent's `language` and `nllb`, so it is
+        # scored under the parent's tag, and takes a distinct name so it can
+        # never overwrite the full-language panel.
+        language_part, _, country = raw_name.partition("/")
+        key = normalise_unit(language_part)
         if key not in by_name:
-            fail(f"unit {raw_name!r} is absent from {inventory_path}")
-        name = str(by_name[key]["language"])
-        selected[name] = by_name[key]
+            fail(f"unit {language_part!r} is absent from {inventory_path}")
+        unit = by_name[key]
+        if not country:
+            selected[str(unit["language"])] = unit
+            continue
+        wanted = normalise_unit(country)
+        subsets = [
+            s for s in unit.get("subsets", [])
+            if normalise_unit(str(s.get("country", ""))) == wanted
+        ]
+        if not subsets:
+            have = sorted(str(s.get("country", "")) for s in unit.get("subsets", []))
+            fail(f"unit {language_part!r} has no country {country!r}; it has {have}")
+        name = f"{unit['language']}_{subsets[0]['country']}"
+        if name in selected:
+            fail(f"unit {name!r} requested twice")
+        # `items` must describe the narrowed unit, not the parent: the rebuild
+        # count is checked against it, and the parent's total counts rows this
+        # panel deliberately excludes.
+        selected[name] = {
+            **unit,
+            "subsets": subsets,
+            "items": sum(int(s.get("items") or 0) for s in subsets),
+        }
     return inventory, selected
 
 
@@ -394,8 +424,9 @@ def build_selected_rows(
         if language is None:
             fail(f"parquet scanner yielded an unrequested subset: {subset!r}")
         subset_language, _country = parse_subset(subset)
-        if normalise_unit(subset_language) != normalise_unit(language):
-            fail(f"subset {subset!r} disagrees with inventory language {language!r}")
+        unit_language = str(selected[language]["language"])
+        if normalise_unit(subset_language) != normalise_unit(unit_language):
+            fail(f"subset {subset!r} disagrees with inventory language {unit_language!r}")
 
         row_id = str(raw.get("ID", "")).strip()
         match = ID_RE.fullmatch(row_id)
@@ -902,7 +933,9 @@ def parser() -> argparse.ArgumentParser:
         help="local file/dir/glob; repeat or comma-separate",
     )
     build.add_argument("--inventory", default="Approach2/audits/cvqa_inventory.json")
-    build.add_argument("--unit", action="append", default=[], help="inventory language unit; repeat")
+    build.add_argument("--unit", action="append", default=[],
+                       help="inventory language unit, or Language/Country for one "
+                            "country subset of it (e.g. Chinese/Singapore); repeat")
     build.add_argument(
         "--extract-images-for", action="append", default=[],
         help="selected unit whose embedded images are materialised",

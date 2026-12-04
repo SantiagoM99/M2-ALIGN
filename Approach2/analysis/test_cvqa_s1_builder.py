@@ -22,6 +22,7 @@ from build_cvqa_s1 import (  # noqa: E402
     command_attach_pilot,
     compare_queries,
     id_query_hash,
+    load_units,
     sha256_bytes,
     sha256_file,
 )
@@ -277,7 +278,52 @@ def main() -> None:
         lambda: build_selected_rows(missing_image_reader, selected, {"Spanish"}, sink),
     )
 
-    print("cvqa-s1-builder: OK (native query, schema, hashes, pilot provenance, two-point timing, panel-unit refusal, images, fail-closed guards)")
+    # Country scoping: Chinese is the only CVQA language split over two
+    # countries, and Singapore must come out as its own panel without
+    # disturbing the full-language one.
+    inventory_path = Path(tempfile.mkdtemp()) / "inv.json"
+    zh_cn, zh_sg = "('Chinese', 'China')", "('Chinese', 'Singapore')"
+    inventory_path.write_text(json.dumps({"units": [{
+        "language": "Chinese", "nllb": "zho_Hans", "items": 3,
+        "subsets": [
+            {"subset": zh_cn, "country": "China", "items": 2, "images": 1},
+            {"subset": zh_sg, "country": "Singapore", "items": 1, "images": 1},
+        ],
+    }]}))
+
+    _, whole = load_units(inventory_path, ["Chinese"])
+    assert list(whole) == ["Chinese"], whole
+    assert len(whole["Chinese"]["subsets"]) == 2
+
+    _, scoped = load_units(inventory_path, ["Chinese/Singapore"])
+    assert list(scoped) == ["Chinese_Singapore"], scoped
+    only = scoped["Chinese_Singapore"]
+    assert [s["subset"] for s in only["subsets"]] == [zh_sg]
+    # Scored under the parent's tag, or NLLB would receive a language it has no
+    # code for; the name differs so the China panel is never overwritten.
+    assert only["language"] == "Chinese" and only["nllb"] == "zho_Hans"
+    # The parent unit must not have been narrowed in place.
+    _, again = load_units(inventory_path, ["Chinese"])
+    assert len(again["Chinese"]["subsets"]) == 2
+
+    expect_exit("has no country", lambda: load_units(inventory_path, ["Chinese/Taiwan"]))
+
+    # A country-scoped unit yields only its own rows, and the language check
+    # compares against the parent language rather than the unit name.
+    zh_rows = [
+        raw("1_1", zh_cn, "\u95ee\u9898", "question"),
+        raw("2_1", zh_sg, "\u95ee\u9898", "question"),
+    ]
+    rows_by_unit, _ = build_selected_rows(zh_rows[1:], scoped, set(), None)
+    assert list(rows_by_unit) == ["Chinese_Singapore"], rows_by_unit
+    assert len(rows_by_unit["Chinese_Singapore"]) == 1
+    assert rows_by_unit["Chinese_Singapore"][0]["nllb_lang_tag"] == "zho_Hans"
+    expect_exit(
+        "unrequested subset",
+        lambda: build_selected_rows(zh_rows[:1], scoped, set(), None),
+    )
+
+    print("cvqa-s1-builder: OK (native query, schema, hashes, pilot provenance, two-point timing, panel-unit refusal, images, country scoping, fail-closed guards)")
 
 
 if __name__ == "__main__":

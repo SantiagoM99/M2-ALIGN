@@ -6493,3 +6493,45 @@ publishable — which is why it is worth running.
 Until it runs, no text may say pooling damages low-resource languages. It may
 say pooling loses to monolingual transfer on three of four held-out targets
 despite equal supervision.
+
+### The China-against-Singapore control, registered before the run — 2026-12-03
+
+Prediction 2 of the 11-02 registration has had no data because the Chinese
+panel we score is China's 311 items and Singapore's 212 were in no panel at all.
+Built now, and it needs **no retraining**: the control and the three cultural
+seeds already exist, and the CVQA parquet carries its images embedded, so the
+whole control is one login-node build and four short evals.
+
+**Why Chinese and only Chinese.** The inventory, read from `afaji/cvqa` itself,
+gives each language exactly one country except Chinese: China (311) and
+Singapore (212). The cultural rows are built from China alone. So Singapore is a
+culture the arm never trained on, **in a language it was fully supervised in** —
+the only cell in the design where language and culture come apart. Every other
+contrast confounds them.
+
+**Prediction.** If the gain is cultural, the Singapore panel gains clearly less
+than the China panel; the China cell is +13.18 over the plain pooled control as
+a three-seed mean. If the gain is a language effect, Singapore gains about the
+same.
+
+**Refutation, and it cuts both ways.** Singapore gaining as much as China refutes
+"the matched culture did the work" and the intervention becomes a language-side
+effect that cultural framing merely describes. Singapore gaining nothing refutes
+the transfer story instead, because ga/jv/mn/si gain while never being trained in
+either language or culture, and a within-language culture swap losing everything
+would make that transfer hard to explain.
+
+**Reading rule, fixed before the data.** Three seeds on both panels, the
+clean-subset split applied to each, and the quoted number is Δ(China) − Δ(Singapore)
+with its own interval — not two separately significant deltas compared by eye.
+Singapore's 212 items at CVQA scale carry roughly ±3 points of binomial noise
+alone, so a difference under about 4 points is not resolvable and the entry will
+say so rather than read a direction into it.
+
+**Two code changes, both tested.** `build_cvqa_s1.py` takes
+`--unit Language/Country`, narrowing a unit to one country subset while keeping
+the parent's `language` and `nllb` tag and recomputing `items`, under a distinct
+name so the full-language panel is never overwritten. `a1_eval.sh` takes
+`code@panel` entries in `LANGS`, because her evaluator resolves the NLLB tag
+from `--lang` through its own map and ignores the tag the panel carries, so
+`zh_Singapore` must borrow `zh`'s. Launcher: `job-scripts/cg_singapore.sh`.

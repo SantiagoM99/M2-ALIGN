@@ -102,23 +102,30 @@ cd "$A1_ROOT"
 RAN=0
 FAILED=()
 
-for L in $LANGS; do
+for ENTRY in $LANGS; do
+  # "code@panel" scores $panel.jsonl under $code's NLLB tag. Her evaluator
+  # resolves the tag from --lang through its own NLLB_CODES map and ignores the
+  # one the panel carries, so a country-scoped panel such as zh_Singapore has no
+  # code of its own and must borrow its parent's. The output is named for the
+  # panel, so it never collides with the full-language cell.
+  L="${ENTRY%@*}"
+  PANEL="${ENTRY#*@}"
   if [ "$BENCHMARK" = xgqa ]; then
-    DATA="$DT/Stage3/data/xgqa/$L.jsonl"
+    DATA="$DT/Stage3/data/xgqa/$PANEL.jsonl"
     IMAGE_ARGS=(--images-dir "$DT/Stage3/data/gqa/images")
   else
-    DATA="$DT/Stage3/data/cvqa/$L.jsonl"
+    DATA="$DT/Stage3/data/cvqa/$PANEL.jsonl"
     IMAGE_ARGS=(--image-cache-dir "$DT/Stage3/data/cvqa/images")
   fi
-  OUT="$OUT_DIR/eval_${BENCHMARK}_${L}_${TAG}.jsonl"
-  if [ ! -f "$DATA" ]; then echo "--- skip $L (no $DATA)"; continue; fi
+  OUT="$OUT_DIR/eval_${BENCHMARK}_${PANEL}_${TAG}.jsonl"
+  if [ ! -f "$DATA" ]; then echo "--- skip $PANEL (no $DATA)"; continue; fi
   # Only a non-empty output counts as done. Her evaluator opens --results-jsonl
   # before scoring, so a cell that crashes leaves a zero-byte file behind, and
   # treating that as finished made the rerun skip all five cells and exit 1
   # (job 22343574).
-  if [ -s "$OUT" ]; then echo "--- skip $L ($(basename "$OUT") exists)"; continue; fi
+  if [ -s "$OUT" ]; then echo "--- skip $PANEL ($(basename "$OUT") exists)"; continue; fi
   [ -e "$OUT" ] && { echo "--- $(basename "$OUT") is empty from an earlier failure; redoing"; rm -f "$OUT"; }
-  echo "=== a1 $BENCHMARK $L -> $(basename "$OUT") === $(date)"
+  echo "=== a1 $BENCHMARK $PANEL (lang $L) -> $(basename "$OUT") === $(date)"
   RAN=$((RAN + 1))
   if ! python -u Stage3/evaluate.py \
       --benchmark "$BENCHMARK" \
@@ -132,10 +139,10 @@ for L in $LANGS; do
       --results-jsonl "$OUT" \
       --local-files-only \
       "${IMAGE_ARGS[@]}"; then
-    echo "### a1 $BENCHMARK $L FAILED — continuing"
+    echo "### a1 $BENCHMARK $PANEL FAILED — continuing"
     # Leave no stub behind: the next run must see this cell as undone.
     [ -s "$OUT" ] || rm -f "$OUT"
-    FAILED+=("$L")
+    FAILED+=("$PANEL")
   fi
 done
 
