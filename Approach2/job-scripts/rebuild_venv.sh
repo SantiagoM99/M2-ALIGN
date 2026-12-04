@@ -42,6 +42,16 @@ else
   echo "using the $(wc -l < "$REQ") packages already in $REQ"
 fi
 
+# Alliance ships these through modules, not wheels: pip finds a dummy wheel that
+# fails on purpose and tells you to load the module instead. They are importable
+# inside the venv anyway, because the module puts them on PYTHONPATH, so they
+# must be absent from the list or every install attempt dies on them.
+MODULE_PROVIDED='^(pyarrow|arrow)([=<>!~ ]|$)'
+if grep -qiE "$MODULE_PROVIDED" "$REQ"; then
+  grep -ivE "$MODULE_PROVIDED" "$REQ" > "$REQ.tmp" && mv "$REQ.tmp" "$REQ"
+  echo "dropped the module-provided packages; $(wc -l < "$REQ") left for pip"
+fi
+
 if [ -d "$VENV" ]; then
   echo "$VENV exists; installing into it rather than replacing it"
 else
@@ -61,24 +71,30 @@ source "$VENV/bin/activate"
 # than drifting apart.
 if ! pip install --no-index -r "$REQ"; then
   NAMES="${REQ%.txt}.names.txt"
-  sed -E 's/[=<>!~].*$//' "$REQ" | sed -E 's/[[:space:]]+$//' | grep -v '^$' | sort -u > "$NAMES"
+  sed -E 's/[=<>!~].*$//' "$REQ" | sed -E 's/[[:space:]]+$//' \
+    | grep -v '^$' | grep -ivE "$MODULE_PROVIDED" | sort -u > "$NAMES"
   echo
   echo "The pinned set did not resolve; retrying with the $(wc -l < "$NAMES") names unpinned."
   if ! pip install --no-index -r "$NAMES"; then
     echo
     echo "Still unresolved. Install the top level and let pip fill in the rest:"
     echo "  pip install --no-index torch torchvision transformers numpy accelerate \\"
-    echo "    pillow huggingface_hub sentencepiece pyarrow datasets"
+    echo "    pillow huggingface_hub sentencepiece datasets"
+    echo "(no pyarrow: it comes from the arrow module, already loaded)"
     exit 1
   fi
 fi
 
 python - <<'PY'
 import importlib, sys
-missing = [m for m in ("torch", "transformers", "PIL", "huggingface_hub", "pyarrow")
+missing = [m for m in ("torch", "transformers", "PIL", "huggingface_hub")
            if not importlib.util.find_spec(m)]
 if missing:
     sys.exit(f"INCOMPLETE: {missing} did not install")
+# From the arrow module rather than the venv, so its absence is a module
+# problem and names a different fix.
+if not importlib.util.find_spec("pyarrow"):
+    sys.exit("INCOMPLETE: pyarrow is missing; load arrow/21.0.0 BEFORE activating the venv")
 import torch, transformers
 print(f"ready: torch {torch.__version__}, transformers {transformers.__version__}")
 PY
