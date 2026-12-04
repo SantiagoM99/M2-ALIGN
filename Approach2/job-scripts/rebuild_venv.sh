@@ -52,12 +52,25 @@ source "$VENV/bin/activate"
 
 # Alliance wheels only. PyPI would pull a build with no CUDA for this stack, and
 # the recorded versions carry +computecanada local tags that only exist there.
+#
+# Pins recovered from dist-info names are brittle: a package installed without a
+# local tag records a bare version (filelock 3.29.7) that the wheelhouse, which
+# ships only +computecanada builds, cannot satisfy. So the pinned set is a first
+# attempt and the names alone are the fallback -- the wheelhouse is a curated,
+# mutually consistent set, which is why dropping the versions resolves rather
+# than drifting apart.
 if ! pip install --no-index -r "$REQ"; then
+  NAMES="${REQ%.txt}.names.txt"
+  sed -E 's/[=<>!~].*$//' "$REQ" | sed -E 's/[[:space:]]+$//' | grep -v '^$' | sort -u > "$NAMES"
   echo
-  echo "The pinned set did not resolve. Install the top level and let pip fill in:"
-  echo "  pip install --no-index torch torchvision transformers numpy accelerate \\"
-  echo "    pillow huggingface_hub sentencepiece pyarrow"
-  exit 1
+  echo "The pinned set did not resolve; retrying with the $(wc -l < "$NAMES") names unpinned."
+  if ! pip install --no-index -r "$NAMES"; then
+    echo
+    echo "Still unresolved. Install the top level and let pip fill in the rest:"
+    echo "  pip install --no-index torch torchvision transformers numpy accelerate \\"
+    echo "    pillow huggingface_hub sentencepiece pyarrow datasets"
+    exit 1
+  fi
 fi
 
 python - <<'PY'
@@ -72,8 +85,12 @@ PY
 RC=$?
 [ $RC -eq 0 ] || exit $RC
 
+# What is committed must be what is installed, not what was guessed: these
+# versions are the ones every number produced from here was computed under.
+pip freeze > "$REQ" 2>/dev/null && echo "recorded $(wc -l < "$REQ") installed packages into $REQ"
+
 echo
-echo "Commit the recovered list so the next purge is survivable:"
+echo "Commit it so the next purge costs minutes, not a day:"
 echo "  git add $REQ && git commit -m 'capture the installed environment' && git push"
 echo "Then, in this same shell:"
 echo "  bash Approach2/job-scripts/cg_xgqa.sh"
