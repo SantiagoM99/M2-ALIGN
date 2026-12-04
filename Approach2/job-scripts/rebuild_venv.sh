@@ -93,13 +93,26 @@ source "$VENV/bin/activate"
 # attempt and the names alone are the fallback -- the wheelhouse is a curated,
 # mutually consistent set, which is why dropping the versions resolves rather
 # than drifting apart.
-if ! pip install --no-index -r "$REQ"; then
+# --ignore-installed --no-deps, both load-bearing:
+#
+# Without --ignore-installed, pip sees the module copies of numpy, packaging,
+# pandas, pillow, six, sympy and friends on PYTHONPATH, calls them satisfied and
+# puts nothing in the venv. The job scripts load arrow but NOT scipy-stack, so
+# those packages then do not exist on the compute node and `import transformers`
+# dies on `packaging`.
+#
+# Without --no-deps, resolving `datasets` reaches pyarrow>=21 and pip builds
+# Alliance's dummy wheel, which fails on purpose. The recovered list is the
+# complete package set of a venv that worked, so it is already
+# dependency-closed; pyarrow is the one exception and it comes from the module.
+PIP_ARGS=(--no-index --ignore-installed --no-deps)
+if ! pip install "${PIP_ARGS[@]}" -r "$REQ"; then
   NAMES="${REQ%.txt}.names.txt"
   sed -E 's/[=<>!~].*$//' "$REQ" | sed -E 's/[[:space:]]+$//' \
     | grep -v '^$' | grep -ivE "$MODULE_PROVIDED" | sort -u > "$NAMES"
   echo
   echo "The pinned set did not resolve; retrying with the $(wc -l < "$NAMES") names unpinned."
-  if ! pip install --no-index -r "$NAMES"; then
+  if ! pip install "${PIP_ARGS[@]}" -r "$NAMES"; then
     echo
     echo "Still unresolved. Install the top level and let pip fill in the rest:"
     echo "  pip install --no-index torch torchvision transformers numpy accelerate \\"
@@ -111,10 +124,15 @@ fi
 
 python - <<'PY'
 import importlib.util, sys
-missing = [m for m in ("torch", "transformers", "PIL", "huggingface_hub")
+# numpy and packaging are here because they are the ones the module copies hid:
+# transformers imports packaging at module scope and torch warns and degrades
+# without numpy, and neither is on a compute node, which loads arrow only.
+missing = [m for m in ("torch", "transformers", "numpy", "packaging", "PIL",
+                       "huggingface_hub", "safetensors", "tokenizers")
            if not importlib.util.find_spec(m)]
 if missing:
-    sys.exit(f"INCOMPLETE: {missing} did not install")
+    sys.exit(f"INCOMPLETE: {missing} are not in the venv")
+import transformers  # the real test: it imports packaging at module scope
 # From the arrow module rather than the venv, so its absence is a module
 # problem and names a different fix.
 if not importlib.util.find_spec("pyarrow"):
