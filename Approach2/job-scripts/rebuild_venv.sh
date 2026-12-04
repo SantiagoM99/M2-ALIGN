@@ -22,13 +22,27 @@ VENV="${VENV:-$HOME/venvs/m2-align}"
 OLD="${OLD:-$SCRATCH/venvs/m2-align}"
 REQ="${REQ:-Approach2/job-scripts/requirements.txt}"
 
+MODULES="module load StdEnv/2023 python/3.11.5 cudacore/.12.2.2 arrow/21.0.0"
 PYV=$(python -V 2>&1)
 case "$PYV" in
-  *3.11.*) echo "python: $PYV" ;;
-  *) echo "ERROR: $PYV — load the modules first:"
-     echo "  module load StdEnv/2023 python/3.11.5 cudacore/.12.2.2 arrow/21.0.0"
+  *3.11.5*) echo "python: $PYV" ;;
+  *) echo "ERROR: $PYV, expected 3.11.5. Load the modules first, in this shell:"
+     echo "  $MODULES"
      exit 1 ;;
 esac
+
+# pyarrow decides whether this run can work at all. Alliance ships it through
+# the arrow module and puts a wheel in the wheelhouse that fails on purpose, and
+# `datasets` requires pyarrow>=21, so pip reaches that dummy wheel transitively
+# no matter what this script leaves out of the list. The module being loaded is
+# the only thing that stops it, and a fresh login does not have it.
+if ! python -c "import pyarrow" 2>/dev/null; then
+  echo "ERROR: pyarrow does not import, so the arrow module is not loaded."
+  echo "  Every pip run will die on its dummy wheel, pulled in by datasets."
+  echo "  In this shell:  $MODULES"
+  exit 1
+fi
+echo "pyarrow: $(python -c 'import pyarrow; print(pyarrow.__version__)') from the arrow module"
 
 # Never activate the purged venv to read it: importing anything from it fails
 # and its .pth files poison every later interpreter start in the same shell.
@@ -52,10 +66,20 @@ if grep -qiE "$MODULE_PROVIDED" "$REQ"; then
   echo "dropped the module-provided packages; $(wc -l < "$REQ") left for pip"
 fi
 
-if [ -d "$VENV" ]; then
-  echo "$VENV exists; installing into it rather than replacing it"
+# --system-site-packages is what lets the venv see the arrow module's pyarrow,
+# so pip counts the requirement as satisfied instead of building the dummy. A
+# venv created without it cannot be fixed in place, so it is rebuilt: only
+# wheels are lost, and they reinstall below.
+CFG="$VENV/pyvenv.cfg"
+if [ -d "$VENV" ] && grep -qi 'include-system-site-packages *= *true' "$CFG" 2>/dev/null; then
+  echo "$VENV exists and sees system packages; installing into it"
 else
-  python -m venv "$VENV" || { echo "ERROR: could not create $VENV"; exit 1; }
+  if [ -d "$VENV" ]; then
+    echo "$VENV cannot see the arrow module's pyarrow; rebuilding it"
+    rm -rf "$VENV"
+  fi
+  python -m venv --system-site-packages "$VENV" \
+    || { echo "ERROR: could not create $VENV"; exit 1; }
 fi
 # shellcheck disable=SC1091
 source "$VENV/bin/activate"
@@ -103,7 +127,9 @@ RC=$?
 
 # What is committed must be what is installed, not what was guessed: these
 # versions are the ones every number produced from here was computed under.
-pip freeze > "$REQ" 2>/dev/null && echo "recorded $(wc -l < "$REQ") installed packages into $REQ"
+pip freeze --local > "$REQ" 2>/dev/null \
+  && echo "recorded $(wc -l < "$REQ") installed packages into $REQ (--local: the"
+echo "  arrow module's packages stay out, since pip did not install them)"
 
 echo
 echo "Commit it so the next purge costs minutes, not a day:"
